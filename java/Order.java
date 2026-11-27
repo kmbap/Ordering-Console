@@ -1,6 +1,6 @@
 import java.util.LinkedList;
 
-public class Order<Product> {
+public class Order {
     private int order_id;                   // 1
     private Status status;                  // Pending
     private PaymentMethod payment_method;   // Cash
@@ -9,7 +9,7 @@ public class Order<Product> {
 
     public Order(int order_id, Status status, PaymentMethod payment_method, String reference_id) {
         this.order_id = order_id;
-        this.status = Status.Pending;
+        this.status = status == null ? Status.Pending : status;
         this.payment_method = payment_method;
         this.reference_id = reference_id;
     }

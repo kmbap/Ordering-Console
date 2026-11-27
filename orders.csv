@@ -1,0 +1,4 @@
+order_id,status,payment_method,reference_id,products
+1001,Pending,Cash,REF-1001,{Egg Pie}
+1002,Paid,GCash,REF-1002,{Chicken Sandwich}
+1003,Delivered,Maya,REF-1003,{Iced Coffee}

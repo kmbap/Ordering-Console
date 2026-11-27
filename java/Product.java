@@ -1,4 +1,4 @@
-class Snack {
+class Product {
     public String name;         // Egg pie
     public double price;        // 35.00
     public int stock;           // 36
@@ -6,13 +6,18 @@ class Snack {
     public String category;     // Pastry
     public Availability status; // Available
     
-    public Snack(String name, double price, int stock, int min_stock, String category, Availability status) {
+    public Product(String name, double price, int stock, int min_stock, String category, Availability status) {
         this.name = name;
         this.price = price;
         this.stock = stock;
         this.min_stock = min_stock;
         this.category = category;
-        this.status = Availability.Available;
+        this.status = status == null ? Availability.Available : status;
+        updateStatus();
+    }
+
+    public String getName() {
+        return name;
     }
 
     public String getProductInfo() {
@@ -34,12 +39,23 @@ class Snack {
     }
 
     public void addStock(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Quantity must be greater than zero.");
+        }
+
         stock += quantity;
         updateStatus();
     }
 
-    
     public void subtractStock(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Quantity must be greater than zero.");
+        }
+
+        if (quantity > stock) {
+            throw new IllegalArgumentException("Insufficient stock.");
+        }
+
         stock -= quantity;
         updateStatus();
     }
