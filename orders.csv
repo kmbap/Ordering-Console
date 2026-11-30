@@ -1,4 +1,7 @@
 order_id,status,payment_method,reference_id,products
-1001,Pending,Cash,REF-1001,{Egg Pie}
-1002,Paid,GCash,REF-1002,{Chicken Sandwich}
-1003,Delivered,Maya,REF-1003,{Iced Coffee}
+1001,Paid,Cash,1001,{Egg Pie}
+1002,Paid,Cash,1002,{Chicken Sandwich}
+1003,Delivered,Cash,1003,{Iced Coffee}
+1004,Pending,Cash,1004,{Chocolate Cake Slice x 1; Chicken Sandwich x 5; Egg Pie x 10}
+1005,Pending,Cash,1005,{Egg Pie x 6; Chicken Sandwich x 2}
+1006,Pending,GCash,1006,{Chicken Sandwich x 1}

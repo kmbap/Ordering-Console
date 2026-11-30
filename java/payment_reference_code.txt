@@ -1,0 +1,67 @@
+Update checkoutOrder()
+// Step 2: Select payment method
+String paymentMethod = "";
+String referenceId = "";
+
+while (paymentMethod.isEmpty()) {
+    println("\n========== PAYMENT METHOD ==========");
+    println("[1] Cash");
+    println("[2] GCash");
+    println("[3] Bank Transfer");
+    println("[C] Cancel Checkout");
+    print("Select payment method: ");
+
+    String choice = read.nextLine().trim();
+
+    switch (choice.toUpperCase()) {
+        case "1":
+            paymentMethod = "Cash";
+            break;
+
+        case "2":
+            paymentMethod = "GCash";
+            break;
+
+        case "3":
+            paymentMethod = "Bank Transfer";
+            break;
+
+        case "C":
+            println("\nCheckout cancelled.");
+            return;
+
+        default:
+            println("Invalid payment method. Please try again.");
+    }
+}
+
+// Step 3: Enter payment reference
+if (paymentMethod.equals("GCash") ||
+    paymentMethod.equals("Bank Transfer")) {
+
+    while (referenceId.isEmpty()) {
+        print("\nEnter Payment Reference ID: ");
+        referenceId = read.nextLine().trim();
+
+        if (referenceId.isEmpty()) {
+            println("Payment Reference ID cannot be empty.");
+        }
+    }
+}
+
+// Cash uses Order ID as reference
+if (paymentMethod.equals("Cash")) {
+    referenceId = String.valueOf(orderId);
+}
+
+
+newOrder[referenceCol] = String.valueOf(orderId); => newOrder[referenceCol] = referenceId;
+
+println("\n========== ORDER CONFIRMED ==========");
+println("Order ID: " + orderId);
+println("Products: " + productList);
+println("Payment Method: " + paymentMethod);
+println("Reference ID: " + referenceId);
+println("Status: Pending");
+println("=====================================");
+println("Thank you for your order!");

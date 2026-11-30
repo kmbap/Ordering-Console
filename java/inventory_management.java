@@ -1,14 +1,11 @@
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Scanner;
+import java.util.*;
 import java.io.*;
 import java.util.function.Function;
-import java.util.Comparator;
 
 public class inventory_management {
     // Text colors
     static final String RESET = "\u001B[0m";
-    static final String YELLOW = "\u001B[38;5;208m";
+    static final String ORANGE = "\u001B[38;5;208m";
     static final String RED = "\u001B[31m";
         
     static boolean loop = true;
@@ -316,7 +313,7 @@ public class inventory_management {
                 String status = normalizeStatus(row[finalStatusCol]);
 
                 if (status.equals("limited_stock")) {
-                    return YELLOW;
+                    return ORANGE;
                 }
 
                 if (status.equals("sold_out")) {
@@ -485,7 +482,7 @@ public class inventory_management {
                 }
 
                 if (status.equals("limited_stock")) {
-                    return YELLOW;
+                    return ORANGE;
                 }
 
                 return "";
@@ -547,7 +544,7 @@ public class inventory_management {
                 }
 
                 if (status.equals("limited_stock")) {
-                    return YELLOW;
+                    return ORANGE;
                 }
 
                 return "";
