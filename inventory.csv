@@ -1,5 +1,5 @@
 name,price,stock,min_stock,category,status
-Egg Pie,40.00,20,10,Pastry,Available
+Egg Pie,35.00,15,10,Pastry,Available
 Chicken Sandwich,85.00,10,5,Sandwich,Available
-Iced Coffee,55.00,8,10,Beverage,Limited_Stock
-Chocolate Cake Slice,120.00,2,5,Dessert,Limited_Stock
+Iced Coffee,55.00,10,10,Beverage,Limited_Stock
+Chocolate Cake Slice,105.00,10,5,Dessert,Available

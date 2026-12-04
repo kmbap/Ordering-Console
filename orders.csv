@@ -4,4 +4,6 @@ order_id,status,payment_method,reference_id,products
 1003,Delivered,Cash,1003,{Iced Coffee}
 1004,Pending,Cash,1004,{Chocolate Cake Slice x 1; Chicken Sandwich x 5; Egg Pie x 10}
 1005,Pending,Cash,1005,{Egg Pie x 6; Chicken Sandwich x 2}
-1006,Pending,GCash,1006,{Chicken Sandwich x 1}
+1006,Paid,GCash,1006,{Chicken Sandwich x 1}
+1007,Paid,GCash,Sample09283,{Iced Coffee x 4}
+1008,Cancelled,Cash,C001,{Egg Pie x 5}

@@ -39,7 +39,6 @@ public class order_management {
                 case 'D': // Exit
                     loop = false;
 
-                    print("\nThank you for using our service. Goodbye!\n");
                     break;
                 case 'M':
                     print("\nEnter admin password: ");
@@ -666,9 +665,10 @@ public class order_management {
             clearScreen();
             displayCart(cart);
 
-            String paymentMethod = "";
-
             // Step 2: Select payment method
+            String paymentMethod = "";
+            String referenceId = "";
+
             while (paymentMethod.isEmpty()) {
                 println("\n========== PAYMENT METHOD ==========");
                 println("[1] Cash");
@@ -698,6 +698,20 @@ public class order_management {
 
                     default:
                         println("Invalid payment method. Please try again.");
+                }
+            }
+
+            // Step 3: Enter payment reference
+            if (paymentMethod.equals("GCash") ||
+                paymentMethod.equals("Bank Transfer")) {
+
+                while (referenceId.isEmpty()) {
+                    print("\nEnter Payment Reference ID: ");
+                    referenceId = read.nextLine().trim();
+
+                    if (referenceId.isEmpty()) {
+                        println("Payment Reference ID cannot be empty.");
+                    }
                 }
             }
 
@@ -822,10 +836,15 @@ public class order_management {
             newOrder[orderIdCol] = String.valueOf(orderId);
             newOrder[orderStatusCol] = "Pending";
             newOrder[paymentCol] = paymentMethod;
-            newOrder[referenceCol] = String.valueOf(orderId);
+            newOrder[referenceCol] = newOrder[referenceCol] = referenceId; 
             newOrder[productsCol] = productList.toString();
 
             orderRows.add(newOrder);
+
+            // Cash uses Order ID as reference
+            if (paymentMethod.equals("Cash")) {
+                referenceId = String.valueOf(orderId);
+            }
 
             // Step 8: Save order and inventory
             saveCSV(orders, orderRows);
@@ -834,10 +853,12 @@ public class order_management {
             // Step 9: Display final confirmation
             println("\n========== ORDER CONFIRMED ==========");
             println("Order ID: " + orderId);
+            println("Products: " + productList);
             println("Payment Method: " + paymentMethod);
+            println("Reference ID: " + referenceId);
             println("Status: Pending");
-            println("=====================================\n");
-            println("Thank you for your order!\n");
+            println("=====================================");
+            println("Thank you for your order!");
 
             cart.clear();
 

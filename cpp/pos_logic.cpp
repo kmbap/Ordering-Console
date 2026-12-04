@@ -60,7 +60,7 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         change = amountPaid - finalTotal;
-    } else if (paymentMethod == "GCash" || paymentMethod == "Maya") {
+    } else if (paymentMethod == "GCash" || paymentMethod == "Maya" || paymentMethod == "Bank Transfer") {
         if (referenceId == "N/A" || referenceId.empty()) {
             cout << "ERROR|Reference ID required for " << paymentMethod << "." << endl;
             return 1;
@@ -68,16 +68,16 @@ int main(int argc, char* argv[]) {
         amountPaid = finalTotal;
         change = 0.0;
     } else {
-        cout << "ERROR|Unsupported payment method. Use Cash, GCash, or Maya." << endl;
+        cout << "ERROR|Unsupported payment method. Use Cash, GCash, or Bank Transfer." << endl;
         return 1;
     }
 
-    string filePath = "data/transactions.csv";
+    const string filePath = "transactions.csv";
     bool writeHeader = isFileEmpty(filePath);
 
     ofstream file(filePath, ios::app);
     if (!file.is_open()) {
-        cout << "ERROR|Could not open data/transactions.csv" << endl;
+        cout << "ERROR|Could not open transactions.csv" << endl;
         return 1;
     }
 
