@@ -1,4 +1,14 @@
-"""Unified Python implementation of the Java ordering and inventory interfaces."""
+"""Random Bytes - main terminal interface (Python).
+
+How the three languages work together:
+  Python (this file)        menus, cart, randomized cart, receipts, reports
+  Java   (java/*.java)      saves every inventory and order change
+                            (stock, prices, products, order status, cancellations)
+  C++    (cpp/pos_logic)    checkout math (subtotal, 12% VAT, change), payment validation,
+                            and logging to data/transactions.csv
+
+Python only reads the CSV files. All writes go through Java or C++.
+"""
 from pathlib import Path
 import csv
 import os
@@ -10,11 +20,11 @@ from collections import Counter, defaultdict
 ROOT = Path(__file__).resolve().parent.parent
 INVENTORY_FILE = ROOT / "data" / "inventory.csv"
 ORDERS_FILE = ROOT / "data" / "orders.csv"
+TRANSACTIONS_FILE = ROOT / "data" / "transactions.csv"
 POS_SOURCE = ROOT / "cpp" / "pos_logic.cpp"
 POS_BINARY = ROOT / "cpp" / "pos_logic.exe"
-TRANSACTIONS_FILE = ROOT / "data" / "transactions.csv"
-INVENTORY_FIELDS = ["name", "price", "stock", "min_stock", "category", "status"]
-ORDER_FIELDS = ["order_id", "status", "payment_method", "reference_id", "products"]
+JAVA_DIR = ROOT / "java"
+JAVA_BUILD = JAVA_DIR / "build"
 RED = "\033[31m"
 ORANGE = "\033[38;5;208m"
 RESET = "\033[0m"
@@ -29,42 +39,52 @@ def read_csv(path):
         return list(csv.DictReader(file))
 
 
-def write_csv(path, rows, fields):
-    with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
+# ==================== Java module ====================
+
+def build_java():
+    """Compiles java/*.java into java/build the first time, or again after a .java file changes."""
+    sources = list(JAVA_DIR.glob("*.java"))
+    classes = list(JAVA_BUILD.glob("*.class"))
+    if classes and min(c.stat().st_mtime for c in classes) >= max(s.stat().st_mtime for s in sources):
+        return True
+    compiler = shutil.which("javac")
+    if not compiler:
+        print("Unable to build the Java module: javac was not found. Install a Java JDK.")
+        return False
+    JAVA_BUILD.mkdir(exist_ok=True)
+    result = subprocess.run([compiler, "-d", str(JAVA_BUILD)] + [str(s) for s in sources],
+                            cwd=ROOT, text=True, capture_output=True)
+    if result.returncode != 0:
+        print("Java build failed:\n" + result.stderr)
+        return False
+    return True
 
 
-def update_status(product):
-    stock = int(product["stock"])
-    minimum = int(product["min_stock"])
-    product["status"] = "Sold_Out" if stock == 0 else "Limited_Stock" if stock <= minimum else "Available"
+def run_java(class_name, *args):
+    """Runs a Java command and returns its SUCCESS fields, or None after printing the error."""
+    if not build_java():
+        return None
+    runtime = shutil.which("java")
+    if not runtime:
+        print("Unable to run the Java module: java was not found.")
+        return None
+    command = [runtime, "-cp", str(JAVA_BUILD), class_name] + [str(arg) for arg in args]
+    result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+    lines = [line for line in result.stdout.splitlines() if line.startswith(("SUCCESS|", "ERROR|"))]
+    if not lines:
+        print("Java module error:\n" + (result.stderr.strip() or result.stdout.strip()))
+        return None
+    if lines[-1].startswith("ERROR|"):
+        print(lines[-1].split("|", 1)[1])
+        return None
+    return lines[-1].split("|")[1:]
 
 
-def list_inventory(low_stock_only=False):
-    products = read_csv(INVENTORY_FILE)
-    status_changed = False
-    for product in products:
-        previous_status = product["status"]
-        update_status(product)
-        status_changed = status_changed or previous_status != product["status"]
-    if status_changed:
-        write_csv(INVENTORY_FILE, products, INVENTORY_FIELDS)
-    print("\n========== INVENTORY ==========")
-    print(f"{'ID':<5}{'NAME':<24}{'PRICE':>10}{'STOCK':>8}{'STATUS':>18}")
-    print("-" * 65)
-    for product_id, product in enumerate(products, 1):
-        if low_stock_only and int(product["stock"]) > int(product["min_stock"]):
-            continue
-        color = RED if product["status"] == "Sold_Out" else ORANGE if product["status"] == "Limited_Stock" else ""
-        print(f"{color}{product_id:<5}{product['name']:<24}{float(product['price']):>10.2f}{product['stock']:>8}{product['status']:>18}{RESET}")
-    print("==============================\n")
-    return products
-
+# ==================== C++ module ====================
 
 def build_pos():
-    if POS_BINARY.exists():
+    """Compiles cpp/pos_logic.cpp the first time, or again after the source changes."""
+    if POS_BINARY.exists() and POS_BINARY.stat().st_mtime >= POS_SOURCE.stat().st_mtime:
         return True
     compiler = shutil.which("g++")
     if not compiler:
@@ -75,34 +95,53 @@ def build_pos():
 
 
 def run_checkout(order_id, subtotal, payment_method, reference_id, cash_mode=""):
+    """Sends the order to the C++ POS module. Returns the totals for the receipt, or None on error."""
     if payment_method == "Cash" and cash_mode == "Cash on Delivery":
-        return {"transaction": "N/A", "subtotal": f"{subtotal:.2f}", "discount": "0.00",
+        # Nothing is paid yet, so no transaction is logged until the admin records the payment.
+        return {"transaction": "N/A", "subtotal": f"{subtotal:.2f}",
                 "vat": f"{subtotal * 0.12:.2f}", "total": f"{subtotal * 1.12:.2f}",
                 "amount_paid": "0.00", "change": "0.00"}
     if not build_pos():
-        return False
+        return None
     if payment_method == "Cash" and cash_mode == "Advance":
         amount_paid = input("Amount paid: ").strip()
-    elif payment_method == "Cash":
-        amount_paid = f"{subtotal * 1.12:.2f}"
     else:
         amount_paid = "0"
-    command = [str(POS_BINARY), str(order_id), f"{subtotal:.2f}", "0", payment_method, amount_paid, reference_id]
+    command = [str(POS_BINARY), str(order_id), f"{subtotal:.2f}", payment_method, amount_paid, reference_id]
     result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
     message = result.stdout.strip() or result.stderr.strip()
     if result.returncode != 0 or not message.startswith("SUCCESS|"):
-        print("\n" + message.replace("|", "  "))
+        print("\n" + message.replace("ERROR|", "").replace("|", "  "))
         return None
     values = message.split("|")
-    return {"transaction": values[1], "subtotal": values[3], "discount": values[4],
-            "vat": values[5], "total": values[6], "amount_paid": values[9],
-            "change": values[10]}
+    # SUCCESS|txn|order_id|subtotal|vat|total|method|reference|amount_paid|change
+    return {"transaction": values[1], "subtotal": values[3], "vat": values[4],
+            "total": values[5], "amount_paid": values[8], "change": values[9]}
 
 
-def print_receipt(order_id, products, payment_method, reference_id, cash_mode, details):
+def print_ticket(order_id, queue_no, products, status):
+    """Digital order ticket: shows the queue number used to claim the order."""
+    print("\n" + "*" * 42)
+    print("            RANDOM BYTES ORDER TICKET")
+    print("*" * 42)
+    print(f"          QUEUE NUMBER:  {queue_no}")
+    print("*" * 42)
+    print(f"Order ID:  {order_id}")
+    print(f"Status:    {status}")
+    print("Items:")
+    for product, quantity in products:
+        print(f"  - {product['name']} x {quantity}")
+    print("*" * 42)
+    print("  Wait for your queue number to be called.")
+    print("*" * 42)
+
+
+def print_receipt(order_id, queue_no, products, payment_method, reference_id, cash_mode, details):
+    """Terminal receipt used to verify the order when claiming it."""
     print("\n" + "=" * 42)
     print("              ORDER RECEIPT")
     print("=" * 42)
+    print(f"Queue Number:   {queue_no}")
     print(f"Order ID:       {order_id}")
     print(f"Transaction ID: {details['transaction']}")
     print("-" * 42)
@@ -110,14 +149,16 @@ def print_receipt(order_id, products, payment_method, reference_id, cash_mode, d
         print(f"{product['name']:<25} x {quantity:<3} {float(product['price']) * quantity:>8.2f}")
     print("-" * 42)
     print(f"Subtotal:                         {details['subtotal']:>8}")
-    print(f"Discount:                         {details['discount']:>8}")
-    print(f"VAT:                              {details['vat']:>8}")
+    print(f"VAT (12%):                        {details['vat']:>8}")
     print(f"TOTAL:                            {details['total']:>8}")
     print(f"Payment:          {payment_method} {cash_mode}".rstrip())
-    if reference_id != "N/A":
+    if payment_method != "Cash":
         print(f"Reference ID:     {reference_id}")
     print(f"Amount paid:                      {details['amount_paid']:>8}")
     print(f"Change:                           {details['change']:>8}")
+    print("=" * 42)
+    print("  Show this receipt and your order ticket")
+    print("  when claiming your order.")
     print("=" * 42)
 
 
@@ -136,23 +177,73 @@ def print_cart(cart, subtotal):
     print("=" * 30)
 
 
+# ==================== Inventory display ====================
+
+def list_inventory():
+    products = read_csv(INVENTORY_FILE)
+    print("\n========== INVENTORY ==========")
+    print(f"{'ID':<5}{'NAME':<24}{'PRICE':>10}{'STOCK':>8}{'STATUS':>18}")
+    print("-" * 65)
+    for product_id, product in enumerate(products, 1):
+        color = RED if product["status"] == "Sold_Out" else ORANGE if product["status"] == "Limited_Stock" else ""
+        print(f"{color}{product_id:<5}{product['name']:<24}{float(product['price']):>10.2f}"
+              f"{product['stock']:>8}{product['status']:>18}{RESET}")
+    print("==============================\n")
+    return products
+
+
+# ==================== Ordering ====================
+
 def place_order(preset_cart=None):
     products = list_inventory() if preset_cart is None else read_csv(INVENTORY_FILE)
-    cart, subtotal = preset_cart or ([], 0.0)
+    cart, subtotal = [], 0.0
+    if preset_cart:
+        # Link the randomized cart to this freshly read inventory.
+        by_name = {product["name"]: product for product in products}
+        for product, quantity in preset_cart[0]:
+            current = by_name.get(product["name"])
+            if current is None or quantity > int(current["stock"]):
+                print(f"{product['name']} no longer has enough stock. Please try again.")
+                return
+            cart.append((current, quantity))
+        subtotal = sum(float(product["price"]) * quantity for product, quantity in cart)
     while preset_cart is None:
-        selection = input("Enter Product ID and Quantity (ID, Quantity)\n[P] Proceed to Payment\n[C] Cancel Order\n>>> ").strip()
+        selection = input("Enter Product ID and Quantity (ID, Quantity)\n[X] Remove Item from Cart"
+                          "\n[P] Proceed to Payment\n[C] Cancel Order\n>>> ").strip()
         if selection.upper() == "P":
             break
+        if selection.upper() == "X":
+            remove_id = input("Enter Product ID to remove: ").strip()
+            kept = [(item, qty) for item, qty in cart
+                    if not (remove_id.isdigit() and products.index(item) + 1 == int(remove_id))]
+            clear_console()
+            list_inventory()
+            if len(kept) == len(cart):
+                print("That product is not in your cart.")
+            else:
+                cart = kept
+                subtotal = sum(float(item["price"]) * qty for item, qty in cart)
+                print("Item removed from your cart.")
+            print_cart(cart, subtotal)
+            continue
         if selection.upper() == "C":
             clear_console()
             print("Order cancelled. Your cart was cleared.")
             return
         try:
             product_id, quantity = (int(value.strip()) for value in selection.split(","))
+            if product_id <= 0:
+                raise IndexError
             product = products[product_id - 1]
-            if quantity <= 0 or quantity > int(product["stock"]):
-                raise ValueError
-            cart.append((product, quantity))
+            if product["status"] == "Sold_Out":
+                print(f"{product['name']} is sold out.")
+                continue
+            in_cart = sum(qty for item, qty in cart if item is product)
+            if quantity <= 0 or quantity > int(product["stock"]) - in_cart:
+                print(f"Not enough stock. Available for {product['name']}: {int(product['stock']) - in_cart}")
+                continue
+            # Same product added again: combine into one cart line
+            cart = [(item, qty) for item, qty in cart if item is not product] + [(product, in_cart + quantity)]
             subtotal += float(product["price"]) * quantity
             clear_console()
             list_inventory()
@@ -162,6 +253,12 @@ def place_order(preset_cart=None):
     if not cart:
         print("Your cart is empty.")
         return
+    # Java checks stock again and gives the next Order ID
+    items = ";".join(f"{products.index(product) + 1}:{quantity}" for product, quantity in cart)
+    checked = run_java("order_management", "check-cart", items)
+    if not checked:
+        return
+    order_id = int(checked[0])
     clear_console()
     while True:
         print("\n========== PAYMENT METHOD ==========")
@@ -184,7 +281,7 @@ def place_order(preset_cart=None):
                         cash_mode = "Cash on Delivery"
                         break
                     print("Invalid cash option. Please enter 1 or 2.")
-                reference_id = "N/A"
+                reference_id = str(order_id)  # Cash uses the Order ID as its reference
                 break
             case "2":
                 payment_method = "GCash"
@@ -193,8 +290,8 @@ def place_order(preset_cart=None):
                 print("\n========== GCASH PAYMENT ==========")
                 print("Enter the reference ID for this payment.")
                 reference_id = input("Payment Reference ID: ").strip()
-                if not reference_id:
-                    print("Payment Reference ID cannot be empty.")
+                if not reference_id or "," in reference_id:
+                    print("Payment Reference ID cannot be empty or contain commas.")
                     continue
                 break
             case "3":
@@ -204,36 +301,32 @@ def place_order(preset_cart=None):
                 print("\n======= BANK TRANSFER PAYMENT =======")
                 print("Enter the reference ID for this payment.")
                 reference_id = input("Payment Reference ID: ").strip()
-                if not reference_id:
-                    print("Payment Reference ID cannot be empty.")
+                if not reference_id or "," in reference_id:
+                    print("Payment Reference ID cannot be empty or contain commas.")
                     continue
                 break
             case _:
                 print("Invalid payment method. Please enter 1, 2, or 3.")
-    orders = read_csv(ORDERS_FILE)
-    order_id = max([int(order["order_id"]) for order in orders] or [1000]) + 1
-    if payment_method == "Cash":
-        cash_references = [int(order["reference_id"]) for order in orders
-                           if order["payment_method"] == "Cash" and order["reference_id"].isdigit()]
-        reference_id = str(max(cash_references or [1000]) + 1)
+    # C++ computes the totals and logs the transaction
     receipt = run_checkout(order_id, subtotal, payment_method, reference_id, cash_mode)
-    if receipt is None:
+    if not receipt:
         return
-    for product, quantity in cart:
-        product["stock"] = str(int(product["stock"]) - quantity)
-        update_status(product)
-    write_csv(INVENTORY_FILE, products, INVENTORY_FIELDS)
-    product_list = "; ".join(f"{product['name']} x {quantity}" for product, quantity in cart)
+    # Java saves the order, deducts stock, and assigns the queue number
     order_status = "Pending" if receipt["transaction"] == "N/A" else "Paid"
-    orders.append({"order_id": str(order_id), "status": order_status, "payment_method": payment_method,
-                   "reference_id": reference_id, "products": "{" + product_list + "}"})
-    write_csv(ORDERS_FILE, orders, ORDER_FIELDS)
-    print_receipt(order_id, cart, payment_method, reference_id, cash_mode, receipt)
+    saved = run_java("order_management", "create-order", order_id, payment_method,
+                     "AUTO" if payment_method == "Cash" else reference_id, order_status, items)
+    if not saved:
+        print("The order could not be saved. Please ask the staff for help.")
+        return
+    queue_no = saved[1]
+    print_ticket(order_id, queue_no, cart, order_status)
+    print_receipt(order_id, queue_no, cart, payment_method, reference_id, cash_mode, receipt)
 
 
 def randomized_cart():
     products = read_csv(INVENTORY_FILE)
-    available = [product for product in products if int(product["stock"]) > 0]
+    available = [product for product in products
+                 if int(product["stock"]) > 0 and product["status"] != "Sold_Out"]
     total_available = sum(int(product["stock"]) for product in available)
     if not available:
         print("No products are currently available.")
@@ -283,19 +376,89 @@ def randomized_cart():
         print("Randomized cart cancelled.")
 
 
+# ==================== Orders ====================
+
 def list_orders():
     orders = read_csv(ORDERS_FILE)
     print("\n============== ORDERS ==============")
-    print(f"{'ID':<8}{'STATUS':<14}{'PAYMENT':<16}{'REFERENCE':<16}PRODUCTS")
-    print("-" * 85)
+    print(f"{'ID':<8}{'QUEUE':<8}{'STATUS':<14}{'PAYMENT':<16}{'REFERENCE':<16}PRODUCTS")
+    print("-" * 90)
     for order in orders:
-        print(f"{order['order_id']:<8}{order['status']:<14}{order['payment_method']:<16}"
-              f"{order['reference_id']:<16}{order['products']}")
-    print("=" * 85)
+        print(f"{order['order_id']:<8}{order.get('queue_no') or '-':<8}{order['status']:<14}"
+              f"{order['payment_method']:<16}{order['reference_id']:<16}{order['products']}")
+    print("=" * 90)
+
+
+def view_order():
+    order_id = input("\nEnter Order ID: ").strip()
+    for order in read_csv(ORDERS_FILE):
+        if order["order_id"] == order_id:
+            print("\n========== ORDER DETAILS ==========")
+            print(f"Order ID:       {order['order_id']}")
+            print(f"Queue Number:   {order.get('queue_no') or '-'}")
+            print(f"Status:         {order['status']}")
+            print(f"Payment Method: {order['payment_method']}")
+            print(f"Reference ID:   {order['reference_id']}")
+            print(f"Products:       {order['products']}")
+            print("===================================")
+            return
+    print("Order ID not found.")
+
+
+def cancel_order():
+    order_id = input("\nEnter Order ID: ").strip()
+    result = run_java("order_management", "cancel-order", order_id)
+    if result:
+        print("Order successfully cancelled!")
+        print(f"Stock returned: {result[1]}")
+
+
+def order_subtotal(order):
+    """Saved subtotal, or (for older orders) the current prices of its products."""
+    if order.get("subtotal"):
+        return float(order["subtotal"])
+    prices = {product["name"]: float(product["price"]) for product in read_csv(INVENTORY_FILE)}
+    total = 0.0
+    for item in order["products"].strip("{}").split(";"):
+        name, _, quantity = item.strip().rpartition(" x ")
+        if not name:
+            name, quantity = item.strip(), "1"
+        total += prices.get(name, 0.0) * int(quantity)
+    return total
+
+
+def update_order_status():
+    order_id = input("Enter Order ID: ").strip()
+    order = next((row for row in read_csv(ORDERS_FILE) if row["order_id"] == order_id), None)
+    if not order:
+        print("Order ID not found.")
+        return
+    logged = TRANSACTIONS_FILE.exists() and any(
+        row["order_id"] == order_id for row in read_csv(TRANSACTIONS_FILE))
+    if order["status"].lower() == "pending" and order["payment_method"] == "Cash" and not logged:
+        # Cash on Delivery: record the payment in C++ before marking the order Paid
+        subtotal = order_subtotal(order)
+        print(f"\nCash on Delivery - amount due: {subtotal * 1.12:.2f} (VAT included)")
+        receipt = run_checkout(order_id, subtotal, "Cash", order["reference_id"], "Advance")
+        if not receipt:
+            return
+        print(f"Payment recorded. Transaction {receipt['transaction']}, change: {receipt['change']}")
+    result = run_java("order_management", "update-status", order_id)
+    if result:
+        print(f"Order status successfully updated: {result[1]} -> {result[2]}.")
+
+
+# ==================== Reports ====================
+
+def valid_transactions():
+    """Transactions whose order was not cancelled."""
+    rows = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    cancelled = {order["order_id"] for order in read_csv(ORDERS_FILE) if order["status"].lower() == "cancelled"}
+    return [row for row in rows if row["order_id"] not in cancelled]
 
 
 def report_daily():
-    rows = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    rows = valid_transactions()
     if not rows:
         print("No transaction logs found.")
         return
@@ -315,7 +478,7 @@ def report_daily():
 
 
 def report_sales_history():
-    rows = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    rows = valid_transactions()
     history = defaultdict(lambda: [0, 0.0])
     for row in rows:
         day = row["timestamp"][:10]
@@ -328,7 +491,7 @@ def report_sales_history():
 
 
 def report_best_sellers():
-    transactions = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    transactions = valid_transactions()
     orders = {row["order_id"]: row for row in read_csv(ORDERS_FILE)}
     counts = Counter()
     for transaction in transactions:
@@ -350,6 +513,89 @@ def report_best_sellers():
         print(f"{rank:<7}{name:<30}{quantity:>12}")
 
 
+# ==================== Inventory management (admin) ====================
+
+def edit_stock():
+    while True:
+        list_inventory()
+        value = input("Enter Product ID and Quantity, e.g. 4, -2 (E to exit): ").strip()
+        if value.upper() == "E":
+            clear_console()
+            return
+        clear_console()
+        parts = [item.strip() for item in value.split(",")]
+        if len(parts) != 2:
+            print("Invalid format. Use: ID, Quantity")
+            continue
+        result = run_java("inventory_management", "edit-stock", *parts)
+        if result:
+            print(f"Stock updated: {result[0]} now has {result[1]} ({result[2]}).")
+
+
+def edit_listing():
+    while True:
+        list_inventory()
+        value = input("Enter Product ID and Price, e.g. 4, 105 (E to exit): ").strip()
+        if value.upper() == "E":
+            clear_console()
+            return
+        clear_console()
+        parts = [item.strip() for item in value.split(",")]
+        if len(parts) != 2:
+            print("Invalid format. Use: ID, Price")
+            continue
+        result = run_java("inventory_management", "edit-price", *parts)
+        if result:
+            print(f"Price updated: {result[0]} {result[1]} -> {result[2]}.")
+
+
+def add_product():
+    print("\n========== ADD PRODUCT ==========")
+    name = input("Product name: ").strip()
+    price = input("Price: ").strip()
+    stock = input("Starting stock: ").strip()
+    min_stock = input("Minimum stock (low-stock warning level): ").strip()
+    category = input("Category: ").strip()
+    result = run_java("inventory_management", "add-product", name, price, stock, min_stock, category)
+    if result:
+        print(f"Product added: [{result[0]}] {result[1]} ({result[2]}).")
+
+
+def delete_product():
+    list_inventory()
+    product_id = input("Enter Product ID to delete (E to exit): ").strip()
+    if product_id.upper() == "E":
+        clear_console()
+        return
+    confirm = input(f"Delete product {product_id}? This cannot be undone. [Y] Yes / [N] No: ").strip().upper()
+    if confirm != "Y":
+        print("Delete cancelled.")
+        return
+    result = run_java("inventory_management", "delete-product", product_id)
+    if result:
+        print(f"{result[0]} was removed from the inventory.")
+
+
+def mark_availability():
+    while True:
+        list_inventory()
+        value = input("Enter Product ID and S (Sold) or A (Available), e.g. 2, S (E to exit): ").strip()
+        if value.upper() == "E":
+            clear_console()
+            return
+        clear_console()
+        parts = [item.strip() for item in value.split(",")]
+        if len(parts) != 2 or parts[1].upper() not in ("S", "A"):
+            print("Invalid format. Use: ID, S or ID, A")
+            continue
+        command = "mark-sold" if parts[1].upper() == "S" else "mark-available"
+        result = run_java("inventory_management", command, parts[0])
+        if result:
+            print(f"{result[0]} is now {result[1]}.")
+
+
+# ==================== Menus ====================
+
 def reports_menu():
     while True:
         print("\n========== REPORTS ==========")
@@ -367,99 +613,6 @@ def reports_menu():
             print("Invalid option. Please try again.")
 
 
-def view_order():
-    order_id = input("\nEnter Order ID: ").strip()
-    for order in read_csv(ORDERS_FILE):
-        if order["order_id"] == order_id:
-            print("\n========== ORDER DETAILS ==========")
-            print(f"Order ID:       {order['order_id']}")
-            print(f"Status:         {order['status']}")
-            print(f"Payment Method: {order['payment_method']}")
-            print(f"Reference ID:   {order['reference_id']}")
-            print(f"Products:       {order['products']}")
-            print("===================================")
-            return
-    print("Order ID not found.")
-
-
-def cancel_order():
-    order_id = input("\nEnter Order ID: ").strip()
-    orders = read_csv(ORDERS_FILE)
-    for order in orders:
-        if order["order_id"] == order_id:
-            current_status = order["status"].lower()
-            if current_status == "paid":
-                print("Order cannot be cancelled because it has already been paid.")
-                return
-            if current_status == "delivered":
-                print("Order cannot be cancelled because it has already been delivered.")
-                return
-            if current_status == "cancelled":
-                print("Order cannot be cancelled because it is already cancelled.")
-                return
-            if current_status != "pending":
-                print(f"Order cannot be cancelled because its status is {order['status']}.")
-                return
-            cancelled = [o for o in orders if o["reference_id"].startswith("C") and o["reference_id"][1:].isdigit()]
-            next_number = max([int(o["reference_id"][1:]) for o in cancelled] or [0]) + 1
-            order["status"] = "Cancelled"
-            order["reference_id"] = f"C{next_number:03d}"
-            write_csv(ORDERS_FILE, orders, ORDER_FIELDS)
-            print("Order successfully cancelled!")
-            return
-    print("Order ID not found.")
-
-
-def update_order_status():
-    order_id = input("Enter Order ID: ").strip()
-    orders = read_csv(ORDERS_FILE)
-    for order in orders:
-        if order["order_id"] == order_id:
-            next_status = {"pending": "Paid", "paid": "Delivered"}.get(order["status"].lower())
-            if not next_status:
-                print("This order cannot be updated.")
-                return
-            order["status"] = next_status
-            write_csv(ORDERS_FILE, orders, ORDER_FIELDS)
-            print(f"Order status successfully updated to {next_status}.")
-            return
-    print("Order ID not found.")
-
-
-def edit_stock():
-    while True:
-        products = list_inventory()
-        value = input("Enter Product ID and Quantity (E to exit): ").strip()
-        if value.upper() == "E":
-            clear_console()
-            return
-        clear_console()
-        try:
-            product_id, change = (int(item.strip()) for item in value.split(","))
-            product = products[product_id - 1]
-            product["stock"] = str(int(product["stock"]) + change)
-            if int(product["stock"]) < 0: raise ValueError
-            update_status(product); write_csv(INVENTORY_FILE, products, INVENTORY_FIELDS)
-            print("Stock successfully updated.")
-        except (ValueError, IndexError): print("Invalid Product ID or stock quantity.")
-
-
-def edit_listing():
-    while True:
-        products = list_inventory()
-        value = input("Enter Product ID and Price (E to exit): ").strip()
-        if value.upper() == "E":
-            clear_console()
-            return
-        clear_console()
-        try:
-            product_id, price = (item.strip() for item in value.split(","))
-            products[int(product_id) - 1]["price"] = f"{float(price):.2f}"
-            write_csv(INVENTORY_FILE, products, INVENTORY_FIELDS)
-            print("Product listing successfully updated.")
-        except (ValueError, IndexError): print("Invalid Product ID or price.")
-
-
 def admin_menu():
     if input("\nEnter admin password: ") != "Admin123*":
         print("Invalid password. Access denied.")
@@ -467,32 +620,31 @@ def admin_menu():
         clear_console()
         return
     clear_console()
+    actions = {
+        "A": list_orders, "B": list_inventory, "C": update_order_status,
+        "D": edit_stock, "E": edit_listing, "F": add_product,
+        "G": delete_product, "H": mark_availability, "I": reports_menu,
+    }
     while True:
-        print("\nSelect an option:\n\t[A] Check Orders\n\t[B] Check Inventory\n\t[C] Update Order Status\n\t[D] Edit Stock\n\t[E] Edit Listing\n\t[G] Reports\n\t[F] Exit")
+        print("\nSelect an option:\n\t[A] Check Orders\n\t[B] Check Inventory\n\t[C] Update Order Status"
+              "\n\t[D] Edit Stock\n\t[E] Edit Listing\n\t[F] Add Product\n\t[G] Delete Product"
+              "\n\t[H] Mark Sold/Available\n\t[I] Reports\n\t[J] Exit")
         choice = input(">>> ").strip().upper()
-        if choice == "A":
-            clear_console()
-            list_orders()
-        elif choice == "B": clear_console(); list_inventory()
-        elif choice == "C": update_order_status()
-        elif choice == "D":
-            clear_console()
-            edit_stock()
-        elif choice == "E":
-            clear_console()
-            edit_listing()
-        elif choice == "G":
-            clear_console()
-            reports_menu()
-        elif choice == "F":
+        if choice == "J":
             clear_console()
             return
-        else: print("Invalid option. Please try again.")
+        if choice in actions:
+            if choice != "C":
+                clear_console()
+            actions[choice]()
+        else:
+            print("Invalid option. Please try again.")
 
 
 def main():
     while True:
-        print("\nSelect an option:\n\t[A] Place Order\n\t[B] View Order\n\t[C] Cancel Order\n\t[R] Randomized Cart\n\t[D] Exit\n\t[M] Admin")
+        print("\nSelect an option:\n\t[A] Place Order\n\t[B] View Order\n\t[C] Cancel Order"
+              "\n\t[R] Randomized Cart\n\t[D] Exit\n\t[M] Admin")
         choice = input(">>> ").strip().upper()
         if choice == "A": clear_console(); place_order()
         elif choice == "B": clear_console(); view_order()

@@ -13,6 +13,11 @@ public class inventory_management {
     static File inventory = new File("data/inventory.csv");
 
     public static void main(String[] args) throws IOException{
+        // Command mode: python_console.py calls this class with arguments
+        if (args.length > 0) {
+            System.exit(runCommand(args));
+        }
+
         try {
             do {
                 menu();
@@ -86,10 +91,15 @@ public class inventory_management {
     // Console functions
     static void clearScreen() {
         try {
-            new ProcessBuilder("cmd", "/c", "cls")
-                .inheritIO()
-                .start()
-                .waitFor();
+            if (System.getProperty("os.name").toLowerCase().contains("win")) {
+                new ProcessBuilder("cmd", "/c", "cls")
+                    .inheritIO()
+                    .start()
+                    .waitFor();
+            } else {
+                System.out.print("\033[H\033[2J");
+                System.out.flush();
+            }
         } catch (Exception e) {
             System.out.println("\n".repeat(50));
         }
@@ -576,7 +586,7 @@ public class inventory_management {
                 return;
             }
 
-            List<String[]> rows = readCSV(inventory);
+            List<String[]> rows = loadInventory();
 
             if (rows.isEmpty()) {
                 println("Inventory is empty.");
@@ -610,14 +620,7 @@ public class inventory_management {
             // Get product row position from CSV
             String[] row = rows.get(id);
 
-            Product product = new Product(
-                row[nameCol].trim(),
-                Double.parseDouble(row[priceCol].trim()),
-                Integer.parseInt(row[stockCol].trim()),
-                Integer.parseInt(row[minStockCol].trim()),
-                row[categoryCol].trim(),
-                null
-            );
+            Product product = toProduct(header, row);
 
             // Update stock
             if (quantity > 0) {
@@ -632,8 +635,7 @@ public class inventory_management {
             }
 
             // Update CSV data
-            row[stockCol] = String.valueOf(product.stock);
-            row[statusCol] = product.status.toString();
+            saveProduct(header, row, product);
 
             saveCSV(inventory, rows);
 
@@ -714,5 +716,267 @@ public class inventory_management {
         } catch (IOException e) {
             println("Error saving inventory: " + e.getMessage());
         }
+    }
+
+    // ==================== Shared CSV helpers ====================
+
+    // Adds a missing column to the header and pads short rows, so old CSV files keep working
+    public static void ensureColumns(List<String[]> rows, String[] columns, String[] defaults) {
+        if (rows.isEmpty()) {
+            return;
+        }
+
+        String[] header = rows.get(0);
+
+        for (int c = 0; c < columns.length; c++) {
+            if (getColumnIndex(header, columns[c]) == -1) {
+                header = Arrays.copyOf(header, header.length + 1);
+                header[header.length - 1] = columns[c];
+            }
+        }
+
+        rows.set(0, header);
+
+        for (int i = 1; i < rows.size(); i++) {
+            String[] row = rows.get(i);
+
+            if (row.length < header.length) {
+                String[] padded = Arrays.copyOf(row, header.length);
+
+                for (int j = row.length; j < header.length; j++) {
+                    int defaultIndex = Arrays.asList(columns).indexOf(header[j]);
+                    padded[j] = defaultIndex == -1 ? "" : defaults[defaultIndex];
+                }
+
+                rows.set(i, padded);
+            }
+        }
+    }
+
+    public static List<String[]> loadInventory() throws IOException {
+        List<String[]> rows = readCSV(inventory);
+        rows.removeIf(row -> row.length == 1 && row[0].isBlank());
+        ensureColumns(rows, new String[]{"marked_sold"}, new String[]{"No"});
+        return rows;
+    }
+
+    public static Product toProduct(String[] header, String[] row) {
+        return new Product(
+            row[getColumnIndex(header, "name")].trim(),
+            Double.parseDouble(row[getColumnIndex(header, "price")].trim()),
+            Integer.parseInt(row[getColumnIndex(header, "stock")].trim()),
+            Integer.parseInt(row[getColumnIndex(header, "min_stock")].trim()),
+            row[getColumnIndex(header, "category")].trim(),
+            null,
+            row[getColumnIndex(header, "marked_sold")].trim().equalsIgnoreCase("Yes")
+        );
+    }
+
+    public static void saveProduct(String[] header, String[] row, Product product) {
+        row[getColumnIndex(header, "name")] = product.name;
+        row[getColumnIndex(header, "price")] = String.format("%.2f", product.price);
+        row[getColumnIndex(header, "stock")] = String.valueOf(product.stock);
+        row[getColumnIndex(header, "min_stock")] = String.valueOf(product.min_stock);
+        row[getColumnIndex(header, "category")] = product.category;
+        row[getColumnIndex(header, "status")] = product.status.toString();
+        row[getColumnIndex(header, "marked_sold")] = product.markedSold ? "Yes" : "No";
+    }
+
+    // Product IDs are row positions in inventory.csv (1 = first product)
+    static String[] getProductRow(List<String[]> rows, String idText) {
+        int id;
+
+        try {
+            id = Integer.parseInt(idText.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid Product ID.");
+        }
+
+        if (id <= 0 || id >= rows.size()) {
+            throw new IllegalArgumentException("Product ID not found.");
+        }
+
+        return rows.get(id);
+    }
+
+    static String cleanText(String text, String field) {
+        String value = text.trim();
+
+        if (value.isEmpty() || value.contains(",") || value.contains(";")) {
+            throw new IllegalArgumentException(field + " cannot be empty or contain commas/semicolons.");
+        }
+
+        return value;
+    }
+
+    // ==================== Command mode (called by Python) ====================
+    // Output format: SUCCESS|... or ERROR|message (same style as pos_logic.cpp)
+
+    static int runCommand(String[] args) {
+        try {
+            String result;
+
+            switch (args[0]) {
+                case "edit-stock":
+                    result = commandEditStock(args[1], args[2]);
+                    break;
+                case "edit-price":
+                    result = commandEditPrice(args[1], args[2]);
+                    break;
+                case "add-product":
+                    result = commandAddProduct(args[1], args[2], args[3], args[4], args[5]);
+                    break;
+                case "delete-product":
+                    result = commandDeleteProduct(args[1]);
+                    break;
+                case "mark-sold":
+                    result = commandSetAvailability(args[1], true);
+                    break;
+                case "mark-available":
+                    result = commandSetAvailability(args[1], false);
+                    break;
+                default:
+                    throw new IllegalArgumentException("Unknown inventory command: " + args[0]);
+            }
+
+            println("SUCCESS|" + result);
+            return 0;
+        } catch (ArrayIndexOutOfBoundsException e) {
+            println("ERROR|Missing arguments for " + args[0] + ".");
+        } catch (IllegalArgumentException e) {
+            println("ERROR|" + e.getMessage());
+        } catch (IOException e) {
+            println("ERROR|Could not access inventory.csv: " + e.getMessage());
+        }
+
+        return 1;
+    }
+
+    static String commandEditStock(String idText, String quantityText) throws IOException {
+        List<String[]> rows = loadInventory();
+        String[] header = rows.get(0);
+        String[] row = getProductRow(rows, idText);
+        Product product = toProduct(header, row);
+
+        int quantity;
+
+        try {
+            quantity = Integer.parseInt(quantityText.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Quantity must be a whole number.");
+        }
+
+        if (quantity > 0) {
+            product.addStock(quantity);
+        } else if (quantity < 0) {
+            product.subtractStock(-quantity);
+        } else {
+            throw new IllegalArgumentException("Quantity cannot be zero.");
+        }
+
+        saveProduct(header, row, product);
+        saveCSV(inventory, rows);
+
+        return product.name + "|" + product.stock + "|" + product.status;
+    }
+
+    static String commandEditPrice(String idText, String priceText) throws IOException {
+        List<String[]> rows = loadInventory();
+        String[] header = rows.get(0);
+        String[] row = getProductRow(rows, idText);
+        Product product = toProduct(header, row);
+
+        double price;
+
+        try {
+            price = Double.parseDouble(priceText.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Price must be a number.");
+        }
+
+        if (price < 0 || !Double.isFinite(price)) {
+            throw new IllegalArgumentException("Price cannot be negative.");
+        }
+
+        double oldPrice = product.price;
+        product.price = price;
+
+        saveProduct(header, row, product);
+        saveCSV(inventory, rows);
+
+        return product.name + "|" + String.format("%.2f", oldPrice) + "|" + String.format("%.2f", price);
+    }
+
+    static String commandAddProduct(String nameText, String priceText, String stockText,
+                                    String minStockText, String categoryText) throws IOException {
+        List<String[]> rows = loadInventory();
+        String[] header = rows.get(0);
+
+        String name = cleanText(nameText, "Name");
+        String category = cleanText(categoryText, "Category");
+
+        for (int i = 1; i < rows.size(); i++) {
+            if (rows.get(i)[getColumnIndex(header, "name")].trim().equalsIgnoreCase(name)) {
+                throw new IllegalArgumentException(name + " already exists in the inventory.");
+            }
+        }
+
+        double price;
+        int stock;
+        int minStock;
+
+        try {
+            price = Double.parseDouble(priceText.trim());
+            stock = Integer.parseInt(stockText.trim());
+            minStock = Integer.parseInt(minStockText.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Price, stock, and minimum stock must be numbers.");
+        }
+
+        if (price < 0 || stock < 0 || minStock < 0 || !Double.isFinite(price)) {
+            throw new IllegalArgumentException("Price and stock values cannot be negative.");
+        }
+
+        Product product = new Product(name, price, stock, minStock, category, null);
+
+        String[] row = new String[header.length];
+        Arrays.fill(row, "");
+        saveProduct(header, row, product);
+
+        rows.add(row);
+        saveCSV(inventory, rows);
+
+        return (rows.size() - 1) + "|" + product.name + "|" + product.status;
+    }
+
+    static String commandDeleteProduct(String idText) throws IOException {
+        List<String[]> rows = loadInventory();
+        String[] header = rows.get(0);
+        String[] row = getProductRow(rows, idText);
+
+        String name = row[getColumnIndex(header, "name")].trim();
+
+        rows.remove(row);
+        saveCSV(inventory, rows);
+
+        return name;
+    }
+
+    static String commandSetAvailability(String idText, boolean sold) throws IOException {
+        List<String[]> rows = loadInventory();
+        String[] header = rows.get(0);
+        String[] row = getProductRow(rows, idText);
+        Product product = toProduct(header, row);
+
+        if (sold) {
+            product.markSold();
+        } else {
+            product.markAvailable();
+        }
+
+        saveProduct(header, row, product);
+        saveCSV(inventory, rows);
+
+        return product.name + "|" + product.status;
     }
 }

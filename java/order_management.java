@@ -1,4 +1,5 @@
 import java.io.*;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.function.*;
 
@@ -14,6 +15,11 @@ public class order_management {
     static File orders = new File("data/orders.csv");
     
     public static void main(String[] args) {
+        // Command mode: python_console.py calls this class with arguments
+        if (args.length > 0) {
+            System.exit(runCommand(args));
+        }
+
         do {
             menu(false);
             char opt = Character.toUpperCase(read.next().charAt(0));
@@ -90,14 +96,7 @@ public class order_management {
 
     // Console functions
     static void clearScreen() {
-        try {
-            new ProcessBuilder("cmd", "/c", "cls")
-                .inheritIO()
-                .start()
-                .waitFor();
-        } catch (Exception e) {
-            System.out.println("\n".repeat(50));
-        }
+        inventory_management.clearScreen();
     }
 
     // Admin Authentication
@@ -347,7 +346,7 @@ public class order_management {
 
     public static void listAllOrders() {
         try {
-            List<String[]> rows = readCSV(orders);
+            List<String[]> rows = loadOrders();
 
             if (rows.isEmpty()) {
                 println("Orders are empty.");
@@ -417,116 +416,36 @@ public class order_management {
 
     public static void updateStatus(String input) {
         try {
-            String orderId;
-            String newStatus = "";
-
             // Check if input contains a comma (manual cancellation)
             String[] parts = input.split(",", 2);
+            String orderId = parts[0].trim();
 
             if (parts.length == 2) {
-                orderId = parts[0].trim();
-
-                char status = Character.toUpperCase(
-                    parts[1].trim().charAt(0)
-                );
-
-                if (status != 'C') {
+                if (parts[1].trim().isEmpty() ||
+                    Character.toUpperCase(parts[1].trim().charAt(0)) != 'C') {
                     println("\nOnly cancellation (C) is allowed in ID, Status format.");
                     return;
                 }
 
-                newStatus = "Cancelled";
-
+                String restored = cancelOrderRecord(orderId);
+                println("\nOrder " + orderId + " cancelled. Stock returned: " + restored);
             } else {
-                orderId = input.trim();
+                // Automatically progress status
+                Status[] change = advanceOrderStatus(orderId);
+                println("\nOrder status successfully updated!");
+                println("\tOrder ID: " + orderId);
+                println("\tStatus: " + change[0] + " -> " + change[1]);
             }
 
-            int id = Integer.parseInt(orderId);
-
-            if (id <= 0) {
-                println("\nInvalid Order ID.");
-                return;
-            }
-
-            List<String[]> rows = readCSV(orders);
-
-            if (rows.isEmpty()) {
-                println("\nOrders are empty.");
-                return;
-            }
-
-            String[] header = rows.get(0);
-
-            int orderIdCol = getColumnIndex(header, "ORDER_ID");
-            int statusCol = getColumnIndex(header, "STATUS");
-
-            if (orderIdCol == -1 || statusCol == -1) {
-                println("\nRequired columns not found.");
-                return;
-            }
-
-            // Find order
-            for (int i = 1; i < rows.size(); i++) {
-                String[] row = rows.get(i);
-
-                if (row[orderIdCol].trim().equals(orderId)) {
-
-                    String oldStatus = normalizeStatus(row[statusCol]);
-
-                    // Automatically progress status
-                    if (newStatus.isEmpty()) {
-                        switch (oldStatus) {
-                            case "pending":
-                                newStatus = "Paid";
-                                break;
-
-                            case "paid":
-                                newStatus = "Delivered";
-                                break;
-
-                            case "delivered":
-                                println("\nOrder is already delivered.");
-                                return;
-
-                            case "cancelled":
-                                println("\nCancelled orders cannot be updated.");
-                                return;
-
-                            default:
-                                println("\nInvalid current order status.");
-                                return;
-                        }
-                    } else if (oldStatus.equals("cancelled") ||
-                            oldStatus.equals("delivered")) {
-                        println("\nThis order cannot be cancelled.");
-                        return;
-                    }
-
-                    // Update status
-                    row[statusCol] = newStatus;
-
-                    // Save changes
-                    saveCSV(orders, rows);
-
-                    println("\nOrder status successfully updated!");
-                    println("\tOrder ID: " + id);
-                    println("\tStatus: " + row[statusCol]);
-
-                    listAllOrders();
-                    return;
-                }
-            }
-
-            println("Order ID not found.");
-
-        } catch (NumberFormatException e) {
-            println("Invalid Order ID.");
+            listAllOrders();
+        } catch (IllegalArgumentException e) {
+            println("\n" + e.getMessage());
         } catch (IOException e) {
             println("Error saving orders: " + e.getMessage());
         }
     }
 
-    public static void viewOrder(String input) {
+        public static void viewOrder(String input) {
         try {
             clearScreen();
 
@@ -537,7 +456,7 @@ public class order_management {
                 return;
             }
 
-            List<String[]> rows = readCSV(orders);
+            List<String[]> rows = loadOrders();
 
             if (rows.isEmpty()) {
                 println("\nOrders are empty.");
@@ -548,6 +467,7 @@ public class order_management {
 
             // Identify columns
             int orderIdCol = getColumnIndex(header, "order_id");
+            int queueCol = getColumnIndex(header, "queue_no");
             int statusCol = getColumnIndex(header, "status");
             int paymentCol = getColumnIndex(header, "payment_method");
             int referenceCol = getColumnIndex(header, "reference_id");
@@ -572,6 +492,7 @@ public class order_management {
 
                     println("\n========== ORDER DETAILS ==========");
                     println("Order ID:       " + row[orderIdCol]);
+                    println("Queue Number:   " + (row[queueCol].isEmpty() ? "-" : row[queueCol]));
                     println("Status:         " + row[statusCol]);
                     println("Payment Method: " + row[paymentCol]);
                     println("Reference ID:   " + row[referenceCol]);
@@ -594,72 +515,20 @@ public class order_management {
     public static void cancelOrder(String input) {
         try {
             String orderId = input.trim();
+            String restored = cancelOrderRecord(orderId);
 
-            if (orderId.isEmpty()) {
-                println("\nInvalid Order ID.");
-                return;
-            }
-
-            List<String[]> rows = readCSV(orders);
-
-            if (rows.isEmpty()) {
-                println("\nOrders are empty.");
-                return;
-            }
-
-            String[] header = rows.get(0);
-
-            // Identify columns
-            int orderIdCol = getColumnIndex(header, "order_id");
-            int statusCol = getColumnIndex(header, "status");
-
-            if (orderIdCol == -1 || statusCol == -1) {
-                println("\nRequired order columns not found.");
-                return;
-            }
-
-            boolean found = false;
-
-            // Find order
-            for (int i = 1; i < rows.size(); i++) {
-                String[] row = rows.get(i);
-
-                if (row[orderIdCol].trim().equals(orderId)) {
-                    found = true;
-
-                    String status = normalizeStatus(row[statusCol]);
-
-                    // Only pending orders can be cancelled
-                    if (!status.equals("pending")) {
-                        println("\nOrder cannot be cancelled.");
-                        println("\tCurrent status: " + row[statusCol]);
-                        return;
-                    }
-
-                    // Update status
-                    row[statusCol] = "Cancelled";
-
-                    // Save changes
-                    saveCSV(orders, rows);
-
-                    println("\nOrder successfully cancelled!");
-                    println("Order ID: " + orderId);
-                    println("Status: Pending -> Cancelled\n");
-
-                    break;
-                }
-            }
-
-            if (!found) {
-                println("\nOrder ID not found.");
-            }
-
+            println("\nOrder successfully cancelled!");
+            println("Order ID: " + orderId);
+            println("Status: Pending -> Cancelled");
+            println("Stock returned: " + restored + "\n");
+        } catch (IllegalArgumentException e) {
+            println("\n" + e.getMessage());
         } catch (IOException e) {
             println("\nError saving orders: " + e.getMessage());
         }
     }
 
-    public static void checkoutOrder(Map<Integer, Integer> cart) {
+        public static void checkoutOrder(Map<Integer, Integer> cart) {
         try {
             // Step 1: Display cart before payment selection
             clearScreen();
@@ -702,9 +571,7 @@ public class order_management {
             }
 
             // Step 3: Enter payment reference
-            if (paymentMethod.equals("GCash") ||
-                paymentMethod.equals("Bank Transfer")) {
-
+            if (!paymentMethod.equals("Cash")) {
                 while (referenceId.isEmpty()) {
                     print("\nEnter Payment Reference ID: ");
                     referenceId = read.nextLine().trim();
@@ -719,157 +586,347 @@ public class order_management {
             clearScreen();
             displayCart(cart);
 
-            // Read CSV files
-            File inventoryFile = new File("data/inventory.csv");
-
-            List<String[]> inventoryRows = readCSV(inventoryFile);
-            List<String[]> orderRows = readCSV(orders);
-
-            if (inventoryRows.isEmpty() || orderRows.isEmpty()) {
-                println("Inventory or orders file is empty.");
-                return;
-            }
-
-            String[] invHeader = inventoryRows.get(0);
-            String[] orderHeader = orderRows.get(0);
-
-            // Inventory columns
-            int nameCol = getColumnIndex(invHeader, "name");
-            int stockCol = getColumnIndex(invHeader, "stock");
-            int minStockCol = getColumnIndex(invHeader, "min_stock");
-            int statusCol = getColumnIndex(invHeader, "status");
-
-            // Order columns
-            int orderIdCol = getColumnIndex(orderHeader, "order_id");
-            int orderStatusCol = getColumnIndex(orderHeader, "status");
-            int paymentCol = getColumnIndex(orderHeader, "payment_method");
-            int referenceCol = getColumnIndex(orderHeader, "reference_id");
-            int productsCol = getColumnIndex(orderHeader, "products");
-
-            if (nameCol == -1 || stockCol == -1 ||
-                minStockCol == -1 || statusCol == -1 ||
-                orderIdCol == -1 || orderStatusCol == -1 ||
-                paymentCol == -1 || referenceCol == -1 ||
-                productsCol == -1) {
-
-                println("Required CSV columns not found.");
-                return;
-            }
-
-            // Step 4: Validate stock
-            for (Map.Entry<Integer, Integer> item : cart.entrySet()) {
-                int id = item.getKey();
-
-                if (id <= 0 || id >= inventoryRows.size()) {
-                    println("Invalid product ID: " + id);
-                    return;
-                }
-
-                int stock = Integer.parseInt(
-                    inventoryRows.get(id)[stockCol].trim()
-                );
-
-                if (item.getValue() > stock) {
-                    println("Insufficient stock for: " +
-                        inventoryRows.get(id)[nameCol]);
-
-                    println("Please review your cart.");
-                    return;
-                }
-            }
-
-            // Step 5: Generate Order ID
-            int orderId = 1000;
-
-            for (int i = 1; i < orderRows.size(); i++) {
-                int existingId = Integer.parseInt(
-                    orderRows.get(i)[orderIdCol].trim()
-                );
-
-                orderId = Math.max(orderId, existingId + 1);
-            }
-
-            // Step 6: Prepare product listing and deduct stock
-            StringBuilder productList = new StringBuilder("{");
-            boolean first = true;
-
-            for (Map.Entry<Integer, Integer> item : cart.entrySet()) {
-                int id = item.getKey();
-                int quantity = item.getValue();
-
-                String[] row = inventoryRows.get(id);
-
-                if (!first) {
-                    productList.append("; ");
-                }
-
-                productList.append(row[nameCol].trim())
-                        .append(" x ")
-                        .append(quantity);
-
-                first = false;
-
-                int newStock = Integer.parseInt(
-                    row[stockCol].trim()
-                ) - quantity;
-
-                row[stockCol] = String.valueOf(newStock);
-
-                int minStock = Integer.parseInt(
-                    row[minStockCol].trim()
-                );
-
-                if (newStock == 0) {
-                    row[statusCol] = "Sold_Out";
-                } else if (newStock <= minStock) {
-                    row[statusCol] = "Limited_Stock";
-                } else {
-                    row[statusCol] = "Available";
-                }
-            }
-
-            productList.append("}");
-
-            // Step 7: Create order record
-            String[] newOrder = new String[orderHeader.length];
-
-            newOrder[orderIdCol] = String.valueOf(orderId);
-            newOrder[orderStatusCol] = "Pending";
-            newOrder[paymentCol] = paymentMethod;
-            newOrder[referenceCol] = newOrder[referenceCol] = referenceId; 
-            newOrder[productsCol] = productList.toString();
-
-            orderRows.add(newOrder);
-
-            // Cash uses Order ID as reference
-            if (paymentMethod.equals("Cash")) {
-                referenceId = String.valueOf(orderId);
-            }
-
-            // Step 8: Save order and inventory
-            saveCSV(orders, orderRows);
-            saveCSV(inventoryFile, inventoryRows);
+            // Steps 4-8: validate stock, deduct stock, save order (shared with Python)
+            Order order = createOrder(
+                nextOrderId(loadOrders()), paymentMethod,
+                referenceId.isEmpty() ? "AUTO" : referenceId, "Pending", cart
+            );
 
             // Step 9: Display final confirmation
+            clearScreen();
             println("\n========== ORDER CONFIRMED ==========");
-            println("Order ID: " + orderId);
-            println("Products: " + productList);
-            println("Payment Method: " + paymentMethod);
-            println("Reference ID: " + referenceId);
-            println("Status: Pending");
+            println("Queue Number: " + order.getQueueNo());
+            println("Order ID: " + order.getOrderId());
+            println("Products: " + order.getProductList());
+            println("Payment Method: " + order.getPaymentMethod());
+            println("Reference ID: " + order.getReferenceId());
+            println("Status: " + order.getStatus());
             println("=====================================");
             println("Thank you for your order!");
 
             cart.clear();
 
+        } catch (IllegalArgumentException e) {
+            println(e.getMessage());
+            println("Please review your cart.");
         } catch (IOException e) {
             println("Error saving order: " + e.getMessage());
-        } catch (NumberFormatException e) {
-            println("Invalid numerical value in CSV.");
         }
     }
 
-    // Cart functions
+    // ==================== Shared order logic ====================
+    // Used by the Java menus above and by Python through command mode below.
+
+    public static List<String[]> loadOrders() throws IOException {
+        List<String[]> rows = readCSV(orders);
+        rows.removeIf(row -> row.length == 1 && row[0].isBlank());
+        inventory_management.ensureColumns(rows,
+            new String[]{"order_date", "queue_no", "subtotal"},
+            new String[]{"", "", ""});
+        return rows;
+    }
+
+    public static int nextOrderId(List<String[]> orderRows) {
+        int orderIdCol = getColumnIndex(orderRows.get(0), "order_id");
+        int orderId = 1001;
+
+        for (int i = 1; i < orderRows.size(); i++) {
+            orderId = Math.max(orderId, Integer.parseInt(orderRows.get(i)[orderIdCol].trim()) + 1);
+        }
+
+        return orderId;
+    }
+
+    static String[] findOrder(List<String[]> orderRows, String orderId) {
+        int orderIdCol = getColumnIndex(orderRows.get(0), "order_id");
+
+        for (int i = 1; i < orderRows.size(); i++) {
+            if (orderRows.get(i)[orderIdCol].trim().equals(orderId.trim())) {
+                return orderRows.get(i);
+            }
+        }
+
+        throw new IllegalArgumentException("Order ID not found.");
+    }
+
+    // Cart format from Python: "1:2;3:1" = product 1 x 2, product 3 x 1
+    static Map<Integer, Integer> parseItems(String text) {
+        Map<Integer, Integer> cart = new LinkedHashMap<>();
+
+        try {
+            for (String item : text.split(";")) {
+                String[] pair = item.split(":");
+                int id = Integer.parseInt(pair[0].trim());
+                int quantity = Integer.parseInt(pair[1].trim());
+
+                if (quantity <= 0) {
+                    throw new IllegalArgumentException("Quantity must be greater than zero.");
+                }
+
+                cart.merge(id, quantity, Integer::sum);
+            }
+        } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
+            throw new IllegalArgumentException("Invalid cart format.");
+        }
+
+        return cart;
+    }
+
+    // Checks that every product exists, is not sold out, and has enough stock
+    static void validateCart(List<String[]> inventoryRows, Map<Integer, Integer> cart) {
+        if (cart.isEmpty()) {
+            throw new IllegalArgumentException("Your cart is empty.");
+        }
+
+        String[] header = inventoryRows.get(0);
+
+        for (Map.Entry<Integer, Integer> item : cart.entrySet()) {
+            int id = item.getKey();
+
+            if (id <= 0 || id >= inventoryRows.size()) {
+                throw new IllegalArgumentException("Invalid product ID: " + id);
+            }
+
+            Product product = inventory_management.toProduct(header, inventoryRows.get(id));
+
+            if (product.status == Availability.Sold_Out) {
+                throw new IllegalArgumentException(product.name + " is sold out.");
+            }
+
+            if (item.getValue() > product.stock) {
+                throw new IllegalArgumentException("Insufficient stock for: " + product.name);
+            }
+        }
+    }
+
+    public static Order createOrder(int orderId, String paymentText, String referenceId,
+                                    String statusText, Map<Integer, Integer> cart) throws IOException {
+        // Read CSV files
+        List<String[]> inventoryRows = inventory_management.loadInventory();
+        List<String[]> orderRows = loadOrders();
+
+        // Step 4: Validate stock
+        validateCart(inventoryRows, cart);
+
+        // Step 5: Generate Order ID
+        // (the ID comes from nextOrderId(); this checks that it is still free)
+        if (orderId < nextOrderId(orderRows)) {
+            throw new IllegalArgumentException("Order ID " + orderId + " is already used.");
+        }
+
+        PaymentMethod method = PaymentMethod.fromLabel(paymentText);
+        Status status = Status.fromText(statusText);
+
+        if (status != Status.Pending && status != Status.Paid) {
+            throw new IllegalArgumentException("New orders must be Pending or Paid.");
+        }
+
+        // Cash uses Order ID as reference
+        // (e-wallets need a manual reference)
+        String reference = referenceId.trim();
+
+        if (method == PaymentMethod.Cash || reference.equalsIgnoreCase("AUTO")) {
+            if (method != PaymentMethod.Cash) {
+                throw new IllegalArgumentException("Reference ID required for " + method + ".");
+            }
+            reference = String.valueOf(orderId);
+        }
+
+        if (reference.isEmpty() || reference.contains(",")) {
+            throw new IllegalArgumentException("Invalid Payment Reference ID.");
+        }
+
+        Order order = new Order(orderId, status, method, reference);
+
+        // Step 6: Prepare product listing and deduct stock
+        String[] invHeader = inventoryRows.get(0);
+
+        for (Map.Entry<Integer, Integer> item : cart.entrySet()) {
+            String[] row = inventoryRows.get(item.getKey());
+            Product product = inventory_management.toProduct(invHeader, row);
+
+            order.addProduct(product, item.getValue());
+            product.subtractStock(item.getValue());
+            inventory_management.saveProduct(invHeader, row, product);
+        }
+
+        // Queue number restarts every day
+        String[] orderHeader = orderRows.get(0);
+        int dateCol = getColumnIndex(orderHeader, "order_date");
+        String today = LocalDate.now().toString();
+        int queue = 1;
+
+        for (int i = 1; i < orderRows.size(); i++) {
+            if (orderRows.get(i)[dateCol].trim().equals(today)) {
+                queue++;
+            }
+        }
+
+        order.setSchedule(today, String.format("Q-%03d", queue));
+
+        // Step 7: Create order record
+        String[] newOrder = new String[orderHeader.length];
+        Arrays.fill(newOrder, "");
+
+        newOrder[getColumnIndex(orderHeader, "order_id")] = String.valueOf(order.getOrderId());
+        newOrder[getColumnIndex(orderHeader, "status")] = order.getStatus().toString();
+        newOrder[getColumnIndex(orderHeader, "payment_method")] = order.getPaymentMethod().toString();
+        newOrder[getColumnIndex(orderHeader, "reference_id")] = order.getReferenceId();
+        newOrder[getColumnIndex(orderHeader, "products")] = order.getProductList();
+        newOrder[dateCol] = order.getOrderDate();
+        newOrder[getColumnIndex(orderHeader, "queue_no")] = order.getQueueNo();
+        newOrder[getColumnIndex(orderHeader, "subtotal")] = String.format("%.2f", order.getSubtotal());
+
+        orderRows.add(newOrder);
+
+        // Step 8: Save order and inventory
+        saveCSV(orders, orderRows);
+        saveCSV(inventory_management.inventory, inventoryRows);
+
+        return order;
+    }
+
+    // Pending -> Paid -> Delivered. Returns {old status, new status}.
+    public static Status[] advanceOrderStatus(String orderId) throws IOException {
+        List<String[]> orderRows = loadOrders();
+        String[] row = findOrder(orderRows, orderId);
+        int statusCol = getColumnIndex(orderRows.get(0), "status");
+
+        Status current = Status.fromText(row[statusCol]);
+        Status next = current.next();
+
+        if (next == null) {
+            throw new IllegalArgumentException(current == Status.Cancelled
+                ? "Cancelled orders cannot be updated."
+                : "Order is already delivered.");
+        }
+
+        // Update status
+        row[statusCol] = next.toString();
+
+        // Save changes
+        saveCSV(orders, orderRows);
+
+        return new Status[]{current, next};
+    }
+
+    // Only Pending orders can be cancelled. Returns the stock that was put back.
+    public static String cancelOrderRecord(String orderId) throws IOException {
+        List<String[]> orderRows = loadOrders();
+        String[] row = findOrder(orderRows, orderId);
+        // Order columns
+        String[] orderHeader = orderRows.get(0);
+        int statusCol = getColumnIndex(orderHeader, "status");
+
+        Status current = Status.fromText(row[statusCol]);
+
+        // Only pending orders can be cancelled
+        if (current != Status.Pending) {
+            throw new IllegalArgumentException(
+                "Order cannot be cancelled because it is already " + current + ".");
+        }
+
+        // Return each item's quantity to the inventory
+        List<String[]> inventoryRows = inventory_management.loadInventory();
+        // Inventory columns
+        String[] invHeader = inventoryRows.get(0);
+        int nameCol = getColumnIndex(invHeader, "name");
+        List<String> restored = new ArrayList<>();
+
+        String products = row[getColumnIndex(orderHeader, "products")].replace("{", "").replace("}", "");
+
+        for (String item : products.split(";")) {
+            item = item.trim();
+
+            if (item.isEmpty()) {
+                continue;
+            }
+
+            String name = item;
+            int quantity = 1;
+            int split = item.lastIndexOf(" x ");
+
+            if (split != -1) {
+                try {
+                    quantity = Integer.parseInt(item.substring(split + 3).trim());
+                    name = item.substring(0, split).trim();
+                } catch (NumberFormatException e) {
+                    name = item;
+                }
+            }
+
+            for (int i = 1; i < inventoryRows.size(); i++) {
+                String[] invRow = inventoryRows.get(i);
+
+                if (invRow[nameCol].trim().equalsIgnoreCase(name)) {
+                    Product product = inventory_management.toProduct(invHeader, invRow);
+                    product.addStock(quantity);
+                    inventory_management.saveProduct(invHeader, invRow, product);
+                    restored.add(name + " x " + quantity);
+                    break;
+                }
+            }
+        }
+
+        // Update status
+        row[statusCol] = Status.Cancelled.toString();
+
+        // Save changes
+        saveCSV(orders, orderRows);
+        saveCSV(inventory_management.inventory, inventoryRows);
+
+        return restored.isEmpty() ? "none" : String.join("; ", restored);
+    }
+
+    // ==================== Command mode (called by Python) ====================
+    // Output format: SUCCESS|... or ERROR|message (same style as pos_logic.cpp)
+
+    static int runCommand(String[] args) {
+        try {
+            String result;
+
+            switch (args[0]) {
+                case "check-cart": {
+                    validateCart(inventory_management.loadInventory(), parseItems(args[1]));
+                    result = String.valueOf(nextOrderId(loadOrders()));
+                    break;
+                }
+                case "create-order": {
+                    // create-order <order_id> <payment_method> <reference|AUTO> <Pending|Paid> <items>
+                    Order order = createOrder(Integer.parseInt(args[1].trim()), args[2], args[3],
+                                              args[4], parseItems(args[5]));
+                    result = order.getOrderId() + "|" + order.getQueueNo() + "|" +
+                             order.getReferenceId() + "|" + order.getStatus() + "|" +
+                             String.format("%.2f", order.getSubtotal());
+                    break;
+                }
+                case "update-status": {
+                    Status[] change = advanceOrderStatus(args[1]);
+                    result = args[1].trim() + "|" + change[0] + "|" + change[1];
+                    break;
+                }
+                case "cancel-order": {
+                    result = args[1].trim() + "|" + cancelOrderRecord(args[1]);
+                    break;
+                }
+                default:
+                    throw new IllegalArgumentException("Unknown order command: " + args[0]);
+            }
+
+            println("SUCCESS|" + result);
+            return 0;
+        } catch (ArrayIndexOutOfBoundsException e) {
+            println("ERROR|Missing arguments for " + args[0] + ".");
+        } catch (IllegalArgumentException e) {
+            println("ERROR|" + e.getMessage());
+        } catch (IOException e) {
+            println("ERROR|Could not access the data files: " + e.getMessage());
+        }
+
+        return 1;
+    }
+
+        // Cart functions
     public static void addToCart(
         String input,
         Map<Integer, Integer> cart

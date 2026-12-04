@@ -5,13 +5,20 @@ class Product {
     public int min_stock;       // 10
     public String category;     // Pastry
     public Availability status; // Available
-    
+    public boolean markedSold;  // true when an admin manually marks the item as Sold
+
     public Product(String name, double price, int stock, int min_stock, String category, Availability status) {
+        this(name, price, stock, min_stock, category, status, false);
+    }
+
+    public Product(String name, double price, int stock, int min_stock, String category,
+                   Availability status, boolean markedSold) {
         this.name = name;
         this.price = price;
         this.stock = stock;
         this.min_stock = min_stock;
         this.category = category;
+        this.markedSold = markedSold;
         this.status = status == null ? Availability.Available : status;
         updateStatus();
     }
@@ -29,13 +36,23 @@ class Product {
     }
 
     public void updateStatus() {
-        if (stock == 0) {
+        if (markedSold || stock == 0) {
             status = Availability.Sold_Out;
         } else if (stock <= min_stock) {
             status = Availability.Limited_Stock;
-        } else { 
+        } else {
             status = Availability.Available;
         }
+    }
+
+    public void markSold() {
+        markedSold = true;
+        updateStatus();
+    }
+
+    public void markAvailable() {
+        markedSold = false;
+        updateStatus();
     }
 
     public void addStock(int quantity) {
@@ -53,7 +70,7 @@ class Product {
         }
 
         if (quantity > stock) {
-            throw new IllegalArgumentException("Insufficient stock.");
+            throw new IllegalArgumentException("Insufficient stock for " + name + ".");
         }
 
         stock -= quantity;
