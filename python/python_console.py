@@ -143,6 +143,7 @@ def place_order():
         if selection.upper() == "P":
             break
         if selection.upper() == "C":
+            clear_console()
             print("Order cancelled. Your cart was cleared.")
             return
         try:
@@ -160,29 +161,54 @@ def place_order():
     if not cart:
         print("Your cart is empty.")
         return
-    print("\n========== PAYMENT METHOD ==========")
-    print("[1] Cash\n[2] GCash\n[3] Bank Transfer")
-    payment_choice = input("Select payment method: ").strip()
-    match payment_choice:
-        case "1":
-            payment_method = "Cash"
-            print("[1] Advance Payment\n[2] Cash on Delivery")
-            cash_mode = "Advance" if input("Select cash option: ").strip() == "1" else "Cash on Delivery"
-            reference_id = "N/A"
-        case "2":
-            payment_method = "GCash"
-            cash_mode = ""
-            reference_id = input("Payment Reference ID: ").strip()
-        case "3":
-            payment_method = "Bank Transfer"
-            cash_mode = ""
-            reference_id = input("Payment Reference ID: ").strip()
-        case _:
-            print("Invalid payment method. Checkout cancelled.")
-            return
-    if payment_method in ("GCash", "Bank Transfer") and not reference_id:
-        print("Payment Reference ID cannot be empty.")
-        return
+    clear_console()
+    while True:
+        print("\n========== PAYMENT METHOD ==========")
+        print("[1] Cash")
+        print("[2] GCash")
+        print("[3] Bank Transfer")
+        payment_choice = input("Select payment method [1-3]: ").strip()
+        match payment_choice:
+            case "1":
+                payment_method = "Cash"
+                while True:
+                    print("\n========== CASH PAYMENT ==========")
+                    print("[1] Advance Payment")
+                    print("[2] Cash on Delivery")
+                    cash_choice = input("Select cash option [1-2]: ").strip()
+                    if cash_choice == "1":
+                        cash_mode = "Advance"
+                        break
+                    if cash_choice == "2":
+                        cash_mode = "Cash on Delivery"
+                        break
+                    print("Invalid cash option. Please enter 1 or 2.")
+                reference_id = "N/A"
+                break
+            case "2":
+                payment_method = "GCash"
+                cash_mode = ""
+                clear_console()
+                print("\n========== GCASH PAYMENT ==========")
+                print("Enter the reference ID for this payment.")
+                reference_id = input("Payment Reference ID: ").strip()
+                if not reference_id:
+                    print("Payment Reference ID cannot be empty.")
+                    continue
+                break
+            case "3":
+                payment_method = "Bank Transfer"
+                cash_mode = ""
+                clear_console()
+                print("\n======= BANK TRANSFER PAYMENT =======")
+                print("Enter the reference ID for this payment.")
+                reference_id = input("Payment Reference ID: ").strip()
+                if not reference_id:
+                    print("Payment Reference ID cannot be empty.")
+                    continue
+                break
+            case _:
+                print("Invalid payment method. Please enter 1, 2, or 3.")
     orders = read_csv(ORDERS_FILE)
     order_id = max([int(order["order_id"]) for order in orders] or [1000]) + 1
     if payment_method == "Cash":
