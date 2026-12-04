@@ -2,6 +2,7 @@
 from pathlib import Path
 import csv
 import os
+import random
 import shutil
 import subprocess
 from collections import Counter, defaultdict
@@ -135,10 +136,10 @@ def print_cart(cart, subtotal):
     print("=" * 30)
 
 
-def place_order():
-    products = list_inventory()
-    cart, subtotal = [], 0.0
-    while True:
+def place_order(preset_cart=None):
+    products = list_inventory() if preset_cart is None else read_csv(INVENTORY_FILE)
+    cart, subtotal = preset_cart or ([], 0.0)
+    while preset_cart is None:
         selection = input("Enter Product ID and Quantity (ID, Quantity)\n[P] Proceed to Payment\n[C] Cancel Order\n>>> ").strip()
         if selection.upper() == "P":
             break
@@ -228,6 +229,58 @@ def place_order():
                    "reference_id": reference_id, "products": "{" + product_list + "}"})
     write_csv(ORDERS_FILE, orders, ORDER_FIELDS)
     print_receipt(order_id, cart, payment_method, reference_id, cash_mode, receipt)
+
+
+def randomized_cart():
+    products = read_csv(INVENTORY_FILE)
+    available = [product for product in products if int(product["stock"]) > 0]
+    total_available = sum(int(product["stock"]) for product in available)
+    if not available:
+        print("No products are currently available.")
+        return
+    try:
+        requested = int(input("Number of items to add to the random cart: ").strip())
+        if requested <= 0:
+            raise ValueError
+    except ValueError:
+        print("Please enter a positive whole number.")
+        return
+    requested = min(requested, total_available)
+    cart = []
+    quantities = {id(product): 0 for product in available}
+    if requested < len(available):
+        selected = random.sample(available, requested)
+        for product in selected:
+            quantities[id(product)] = 1
+    else:
+        # Give every available product a chance to appear, then distribute
+        # the remaining requested quantity randomly within stock limits.
+        selected = available[:]
+        for product in selected:
+            quantities[id(product)] = 1
+        remaining = requested - len(selected)
+        while remaining > 0:
+            candidates = [product for product in selected
+                          if quantities[id(product)] < int(product["stock"])]
+            if not candidates:
+                break
+            product = random.choice(candidates)
+            quantities[id(product)] += 1
+            remaining -= 1
+    for product in products:
+        quantity = quantities.get(id(product), 0)
+        if quantity:
+            cart.append((product, quantity))
+    subtotal = sum(float(product["price"]) * quantity for product, quantity in cart)
+    clear_console()
+    print("\n====== RANDOMIZED CART ======")
+    print(f"Generated {requested} item(s) from available inventory.")
+    print_cart(cart, subtotal)
+    decision = input("Proceed with this randomized cart? [Y] Yes / [N] No: ").strip().upper()
+    if decision == "Y":
+        place_order((cart, subtotal))
+    else:
+        print("Randomized cart cancelled.")
 
 
 def list_orders():
@@ -439,11 +492,12 @@ def admin_menu():
 
 def main():
     while True:
-        print("\nSelect an option:\n\t[A] Place Order\n\t[B] View Order\n\t[C] Cancel Order\n\t[D] Exit\n\t[M] Admin")
+        print("\nSelect an option:\n\t[A] Place Order\n\t[B] View Order\n\t[C] Cancel Order\n\t[R] Randomized Cart\n\t[D] Exit\n\t[M] Admin")
         choice = input(">>> ").strip().upper()
         if choice == "A": clear_console(); place_order()
         elif choice == "B": clear_console(); view_order()
         elif choice == "C": clear_console(); cancel_order()
+        elif choice == "R": clear_console(); randomized_cart()
         elif choice == "D": print("\nThank you for using our service. Goodbye!"); return
         elif choice == "M": admin_menu()
         else: print("Invalid option. Please try again.")
