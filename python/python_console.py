@@ -634,8 +634,7 @@ def admin_menu():
             clear_console()
             return
         if choice in actions:
-            if choice != "C":
-                clear_console()
+            clear_console()
             actions[choice]()
         else:
             print("Invalid option. Please try again.")
