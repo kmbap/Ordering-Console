@@ -11,7 +11,7 @@ public class order_management {
 
     static boolean loop = true;
     static Scanner read = new Scanner(System.in);
-    static File orders = new File("orders.csv");
+    static File orders = new File("data/orders.csv");
     
     public static void main(String[] args) {
         do {
@@ -720,7 +720,7 @@ public class order_management {
             displayCart(cart);
 
             // Read CSV files
-            File inventoryFile = new File("inventory.csv");
+            File inventoryFile = new File("data/inventory.csv");
 
             List<String[]> inventoryRows = readCSV(inventoryFile);
             List<String[]> orderRows = readCSV(orders);

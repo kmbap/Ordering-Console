@@ -72,12 +72,12 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    const string filePath = "transactions.csv";
+    const string filePath = "data/transactions.csv";
     bool writeHeader = isFileEmpty(filePath);
 
     ofstream file(filePath, ios::app);
     if (!file.is_open()) {
-        cout << "ERROR|Could not open transactions.csv" << endl;
+        cout << "ERROR|Could not open data/transactions.csv" << endl;
         return 1;
     }
 

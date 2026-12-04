@@ -4,12 +4,14 @@ import csv
 import os
 import shutil
 import subprocess
+from collections import Counter, defaultdict
 
 ROOT = Path(__file__).resolve().parent.parent
-INVENTORY_FILE = ROOT / "inventory.csv"
-ORDERS_FILE = ROOT / "orders.csv"
+INVENTORY_FILE = ROOT / "data" / "inventory.csv"
+ORDERS_FILE = ROOT / "data" / "orders.csv"
 POS_SOURCE = ROOT / "cpp" / "pos_logic.cpp"
 POS_BINARY = ROOT / "cpp" / "pos_logic.exe"
+TRANSACTIONS_FILE = ROOT / "data" / "transactions.csv"
 INVENTORY_FIELDS = ["name", "price", "stock", "min_stock", "category", "status"]
 ORDER_FIELDS = ["order_id", "status", "payment_method", "reference_id", "products"]
 RED = "\033[31m"
@@ -213,6 +215,79 @@ def list_orders():
     print("=" * 85)
 
 
+def report_daily():
+    rows = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    if not rows:
+        print("No transaction logs found.")
+        return
+    requested = input("Date (YYYY-MM-DD, blank for latest): ").strip()
+    selected = requested or max(row["timestamp"][:10] for row in rows)
+    rows = [row for row in rows if row["timestamp"].startswith(selected)]
+    if not rows:
+        print(f"No transactions found for {selected}.")
+        return
+    print(f"\n========== DAILY SUMMARY: {selected} ==========")
+    print(f"Transactions:  {len(rows)}")
+    print(f"Gross sales:   {sum(float(row['total']) for row in rows):,.2f}")
+    print(f"VAT collected: {sum(float(row['vat']) for row in rows):,.2f}")
+    print("Payment methods:")
+    for method, count in Counter(row["payment_method"] for row in rows).items():
+        print(f"  {method}: {count}")
+
+
+def report_sales_history():
+    rows = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    history = defaultdict(lambda: [0, 0.0])
+    for row in rows:
+        day = row["timestamp"][:10]
+        history[day][0] += 1
+        history[day][1] += float(row["total"])
+    print("\n========== SALES HISTORY ==========")
+    print(f"{'DATE':<14}{'TRANSACTIONS':>14}{'SALES':>14}\n" + "-" * 42)
+    for day in sorted(history):
+        print(f"{day:<14}{history[day][0]:>14}{history[day][1]:>14,.2f}")
+
+
+def report_best_sellers():
+    transactions = read_csv(TRANSACTIONS_FILE) if TRANSACTIONS_FILE.exists() else []
+    orders = {row["order_id"]: row for row in read_csv(ORDERS_FILE)}
+    counts = Counter()
+    for transaction in transactions:
+        for item in orders.get(transaction["order_id"], {}).get("products", "").strip("{}").split(";"):
+            item = item.strip()
+            if not item:
+                continue
+            if " x " in item:
+                name, quantity = item.rsplit(" x ", 1)
+                try:
+                    counts[name.strip()] += int(quantity)
+                    continue
+                except ValueError:
+                    pass
+            counts[item] += 1
+    print("\n========== BEST-SELLING ITEMS ==========")
+    print(f"{'RANK':<7}{'PRODUCT':<30}{'UNITS SOLD':>12}\n" + "-" * 52)
+    for rank, (name, quantity) in enumerate(counts.most_common(), 1):
+        print(f"{rank:<7}{name:<30}{quantity:>12}")
+
+
+def reports_menu():
+    while True:
+        print("\n========== REPORTS ==========")
+        print("\t[A] Daily Summary\n\t[B] Sales History\n\t[C] Best-Selling Items\n\t[D] Exit")
+        choice = input(">>> ").strip().upper()
+        if choice == "A":
+            clear_console(); report_daily()
+        elif choice == "B":
+            clear_console(); report_sales_history()
+        elif choice == "C":
+            clear_console(); report_best_sellers()
+        elif choice == "D":
+            clear_console(); return
+        else:
+            print("Invalid option. Please try again.")
+
+
 def view_order():
     order_id = input("\nEnter Order ID: ").strip()
     for order in read_csv(ORDERS_FILE):
@@ -314,7 +389,7 @@ def admin_menu():
         return
     clear_console()
     while True:
-        print("\nSelect an option:\n\t[A] Check Orders\n\t[B] Check Inventory\n\t[C] Update Order Status\n\t[D] Edit Stock\n\t[E] Edit Listing\n\t[F] Exit")
+        print("\nSelect an option:\n\t[A] Check Orders\n\t[B] Check Inventory\n\t[C] Update Order Status\n\t[D] Edit Stock\n\t[E] Edit Listing\n\t[G] Reports\n\t[F] Exit")
         choice = input(">>> ").strip().upper()
         if choice == "A":
             clear_console()
@@ -327,6 +402,9 @@ def admin_menu():
         elif choice == "E":
             clear_console()
             edit_listing()
+        elif choice == "G":
+            clear_console()
+            reports_menu()
         elif choice == "F":
             clear_console()
             return

@@ -10,7 +10,7 @@ public class inventory_management {
         
     static boolean loop = true;
     static Scanner read = new Scanner(System.in);
-    static File inventory = new File("inventory.csv");
+    static File inventory = new File("data/inventory.csv");
 
     public static void main(String[] args) throws IOException{
         try {
